@@ -37,10 +37,11 @@
         <div class="section">
           <h2>Billing cycle</h2>
           <div class="date-row">
-            <div class="field"><label for="startDate">Start date</label><div class="input"><input id="startDate" type="date" value="2026-10-03"></div></div><span>→</span>
-            <div class="field"><label for="endDate">End date</label><div class="input"><input id="endDate" type="date" value="2026-11-02"></div></div>
+            <div class="field"><label for="startDate">Start date (required)</label><div class="input"><input id="startDate" type="date" required aria-describedby="dateHint dateError"></div></div><span aria-hidden="true">→</span>
+            <div class="field"><label for="endDate">End date</label><div class="input"><input id="endDate" type="date" required aria-describedby="dateHint dateError"></div></div>
           </div>
-          <div class="error" id="dateError">End date must be on or after the start date.</div>
+          <p class="hint" id="dateHint">The end date fills in automatically for a monthly cycle. Adjust it if your bill ends on a different date.</p>
+          <div class="error" id="dateError" role="alert"></div>
         </div>
 
         <div class="section">
@@ -192,23 +193,33 @@
       const allocatedTotal = shares.reduce((sum, share) => sum + (share || 0), 0);
       return {totalPersonDays, dailyCost, shares, allocatedTotal};
     }
+    function parseDate(value) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return null;
+      const date = new Date(value + 'T00:00:00Z');
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+    }
+    function monthlyEndDate(start) {
+      const end = new Date(start);
+      const lastDay = start.getUTCDate() - 1;
+      // Day zero gives the last day of the preceding month.
+      end.setUTCMonth(end.getUTCMonth() + (lastDay ? 2 : 1), 0);
+      if (lastDay) end.setUTCDate(Math.min(lastDay, end.getUTCDate()));
+      return end;
+    }
     // CORE_END
     (() => {
       const ids = ['startDate','endDate','electricity','water','rent','e1','e2','e3','e4','w1','w2','w3','eFuel','wFuel','sewerage','housing','vat','eMeter','wMeter'];
       const $ = id => document.getElementById(id);
       const defaults = Object.fromEntries(ids.map(id => [id, $(id).value]));
       const DAY = 86400000;
-      const localDate = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-      const parseDate = value => { const [y,m,d] = value.split('-').map(Number); return new Date(y,m-1,d); };
-      const dayNumber = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY;
-      const inclusiveDays = (a,b) => Math.round(dayNumber(b)-dayNumber(a))+1;
+      const inclusiveDays = (a,b) => Math.round((b-a)/DAY)+1;
       const money = n => new Intl.NumberFormat('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number.isFinite(n)?n:0);
-      const shortDate = d => new Intl.DateTimeFormat('en-AE',{day:'numeric',month:'short',year:'numeric'}).format(d);
+      const shortDate = d => new Intl.DateTimeFormat('en-AE',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d);
       const n = id => Math.max(0, Number($(id).value)||0);
       const valuesFor = (electricity, water) => ({electricity, water, rent:n('rent'), e1:n('e1'), e2:n('e2'), e3:n('e3'), e4:n('e4'), w1:n('w1'), w2:n('w2'), w3:n('w3'), eFuel:n('eFuel'), wFuel:n('wFuel'), sewerage:n('sewerage'), housing:n('housing'), vat:n('vat'), eMeter:n('eMeter'), wMeter:n('wMeter')});
       const setMoney = (id, value) => { $(id).textContent = `AED ${money(value)}`; };
-      let splitBill = 0;
-      let splitCycleDays = 31;
+      let splitBill = null;
+      let splitCycleDays = null;
       let personRowCounter = 0;
       function renderContributions() {
         const rows = [...$('peopleRows').querySelectorAll('.person-row')];
@@ -221,18 +232,18 @@
           const share = split.shares[index];
           row.querySelector('.person-contribution').textContent = share === null ? '—' : `AED ${money(share)}`;
         });
-        setMoney('splitBillTotal', splitBill);
-        $('splitBillingDays').textContent = `${splitCycleDays} day${splitCycleDays === 1 ? '' : 's'}`;
+        $('splitBillTotal').textContent = splitBill === null ? 'AED —' : `AED ${money(splitBill)}`;
+        $('splitBillingDays').textContent = splitCycleDays === null ? '—' : `${splitCycleDays} day${splitCycleDays === 1 ? '' : 's'}`;
         $('splitPersonDays').textContent = split.totalPersonDays.toLocaleString('en-AE', {maximumFractionDigits: 2});
         $('splitDailyCost').textContent = split.totalPersonDays ? `AED ${money(split.dailyCost)}` : 'AED —';
-        setMoney('splitAllocatedTotal', split.allocatedTotal);
+        $('splitAllocatedTotal').textContent = splitBill === null ? 'AED —' : `AED ${money(split.allocatedTotal)}`;
         $('splitEmpty').hidden = people.some(person => person.name.trim());
       }
       function addPersonRow() {
         const rowNumber = ++personRowCounter;
         const row = document.createElement('div');
         row.className = 'person-row';
-        row.innerHTML = `<input class="person-name" type="text" aria-label="Person ${rowNumber} name" placeholder="Name" autocomplete="off"><input class="person-days" type="number" aria-label="Person ${rowNumber} days stayed" min="0" max="${splitCycleDays}" step="1" value="${splitCycleDays}" inputmode="numeric" data-auto-days="true"><output class="person-contribution" aria-label="Person ${rowNumber} contribution">—</output><button class="remove-person" type="button" aria-label="Remove person ${rowNumber}">×</button>`;
+        row.innerHTML = `<input class="person-name" type="text" aria-label="Person ${rowNumber} name" placeholder="Name" autocomplete="off"><input class="person-days" type="number" aria-label="Person ${rowNumber} days stayed" min="0" step="1" inputmode="numeric" data-auto-days="true"><output class="person-contribution" aria-label="Person ${rowNumber} contribution">—</output><button class="remove-person" type="button" aria-label="Remove person ${rowNumber}">×</button>`;
         const nameInput = row.querySelector('.person-name');
         const daysInput = row.querySelector('.person-days');
         nameInput.addEventListener('input', renderContributions);
@@ -248,22 +259,46 @@
           renderContributions();
         });
         $('peopleRows').appendChild(row);
-        renderContributions();
+        updateContributionCalculator(splitBill, splitCycleDays);
       }
       function updateContributionCalculator(totalBill, totalDays) {
         splitBill = totalBill;
         splitCycleDays = totalDays;
         $('peopleRows').querySelectorAll('.person-days').forEach(input => {
-          input.max = totalDays;
-          if(input.dataset.autoDays === 'true') input.value = totalDays;
-          else if(Number(input.value) > totalDays) input.value = totalDays;
+          input.disabled = totalDays === null;
+          input.max = totalDays ?? '';
+          if(input.dataset.autoDays === 'true') input.value = totalDays ?? '';
+          else if(totalDays !== null && Number(input.value) > totalDays) input.value = totalDays;
         });
         renderContributions();
       }
-      function calculate(today = localDate(new Date())) {
+      let dateEdited = false;
+      function calculate(now = new Date()) {
+        const today = new Date(0);
+        today.setUTCFullYear(now.getFullYear(), now.getMonth(), now.getDate());
         const start=parseDate($('startDate').value), end=parseDate($('endDate').value);
-        const valid=end>=start; $('dateError').classList.toggle('show',!valid);
-        if(!valid) return;
+        $('endDate').min = start ? $('startDate').value : '';
+        const error = !start ? 'Enter a valid billing start date.'
+          : !end ? 'Enter a valid billing end date.'
+          : end < start ? 'End date must be on or after the start date.' : '';
+        $('dateError').textContent = dateEdited ? error : '';
+        $('dateError').classList.toggle('show', dateEdited && Boolean(error));
+        $('startDate').setAttribute('aria-invalid', String(dateEdited && !start));
+        $('endDate').setAttribute('aria-invalid', String(dateEdited && Boolean(start) && (!end || end < start)));
+        $('todayLabel').textContent = `Today: ${shortDate(today)}`;
+        if (error) {
+          for (const id of ['dayCount','cycleLabel','averageE','averageW','grandTotal','mtdTotal','projectedE','projectedW']) {
+            $(id).textContent = '—';
+          }
+          document.querySelectorAll('.bill-groups b').forEach(output => { output.textContent = '—'; });
+          $('cycleStatus').textContent = 'Dates required';
+          $('progressBar').style.width = '0%';
+          $('averageCaption').textContent = 'Enter the billing dates';
+          $('mtdNote').textContent = 'Enter the billing dates to estimate charges.';
+          $('projectionNote').textContent = 'Enter the billing dates to calculate the full-cycle bill.';
+          updateContributionCalculator(null, null);
+          return;
+        }
         const totalDays=inclusiveDays(start,end);
         const active=today>=start&&today<=end, before=today<start, after=today>end;
         const elapsed=before?0:(after?totalDays:inclusiveDays(start,today));
@@ -272,7 +307,6 @@
         $('cycleStatus').textContent=before?'Upcoming':after?'Complete':'In progress';
         $('progressBar').style.width=`${progress}%`;
         $('cycleLabel').textContent=`${shortDate(start)} – ${shortDate(end)}`;
-        $('todayLabel').textContent=`Today: ${shortDate(today)}`;
         const factor=active&&elapsed>0?totalDays/elapsed:1;
         const averageDays=before?0:(after?totalDays:elapsed);
         $('averageE').textContent=averageDays?`${(n('electricity')/averageDays).toFixed(2)} kWh/day`:'—';
@@ -309,8 +343,23 @@
         $('projectionNote').textContent=active?`Forecasted from ${elapsed} inclusive day${elapsed===1?'':'s'} of usage.`:before?'Cycle has not started; showing entered usage without extrapolation.':'Cycle complete; showing entered full-cycle usage.';
         updateContributionCalculator(result.grandTotal, totalDays);
       }
-      ids.forEach(id=>$(id).addEventListener('input',()=>calculate()));
-      $('reset').addEventListener('click',()=>{ids.forEach(id=>$(id).value=defaults[id]);calculate();});
+      ids.filter(id => id !== 'startDate' && id !== 'endDate').forEach(id => $(id).addEventListener('input', () => calculate()));
+      $('startDate').addEventListener('input', () => {
+        dateEdited = true;
+        const start = parseDate($('startDate').value);
+        const end = start && monthlyEndDate(start);
+        $('endDate').value = end && end.getUTCFullYear() <= 9999 ? end.toISOString().slice(0, 10) : '';
+        calculate();
+      });
+      $('endDate').addEventListener('input', () => { dateEdited = true; calculate(); });
+      for (const id of ['startDate', 'endDate']) {
+        $(id).addEventListener('blur', () => { dateEdited = true; calculate(); });
+      }
+      $('reset').addEventListener('click', () => {
+        ids.forEach(id => { $(id).value = defaults[id]; });
+        dateEdited = false;
+        calculate();
+      });
       $('addPerson').addEventListener('click',addPersonRow);
       for(let i=0;i<5;i++) addPersonRow();
       calculate();
