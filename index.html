@@ -47,9 +47,9 @@
         <div class="section">
           <h2>Your usage so far</h2>
           <div class="fields">
-            <div class="field"><label for="electricity">Electricity (kWh)</label><div class="input"><input id="electricity" type="number" min="0" step="0.01" value="1485" inputmode="decimal"></div><span class="hint">Consumption recorded through today</span></div>
-            <div class="field"><label for="water">Water (m³)</label><div class="input"><input id="water" type="number" min="0" step="0.001" value="23.066" inputmode="decimal"></div><span class="hint">Consumption recorded through today</span></div>
-            <div class="field full"><label for="rent">Annual Ejari rent (AED)</label><div class="input"><input id="rent" type="number" min="0" step="100" value="82000" inputmode="decimal"></div><span class="hint">Used to estimate the monthly housing fee</span></div>
+            <div class="field"><label for="electricity">Electricity (kWh, required)</label><div class="input"><input id="electricity" type="number" min="0" step="any" required inputmode="decimal" aria-describedby="electricityHint electricityError"></div><span class="hint" id="electricityHint">Consumption recorded through today</span><div class="error" id="electricityError" role="alert"></div></div>
+            <div class="field"><label for="water">Water (m³, required)</label><div class="input"><input id="water" type="number" min="0" step="any" required inputmode="decimal" aria-describedby="waterHint waterError"></div><span class="hint" id="waterHint">Consumption recorded through today</span><div class="error" id="waterError" role="alert"></div></div>
+            <div class="field full"><label for="rent">Annual Ejari rent (AED, required)</label><div class="input"><input id="rent" type="number" min="0" step="any" required inputmode="decimal" aria-describedby="rentHint rentError"></div><span class="hint" id="rentHint">Used to estimate the monthly housing fee</span><div class="error" id="rentError" role="alert"></div></div>
           </div>
           <div class="daily-average" aria-live="polite">
             <div class="daily-average-title"><strong>Average daily consumption</strong><span id="averageCaption">Based on elapsed cycle days</span></div>
@@ -230,12 +230,12 @@
         const split = calculateContributions(splitBill, people);
         rows.forEach((row, index) => {
           const share = split.shares[index];
-          row.querySelector('.person-contribution').textContent = share === null ? '—' : `AED ${money(share)}`;
+          row.querySelector('.person-contribution').textContent = splitBill === null || share === null ? '—' : `AED ${money(share)}`;
         });
         $('splitBillTotal').textContent = splitBill === null ? 'AED —' : `AED ${money(splitBill)}`;
         $('splitBillingDays').textContent = splitCycleDays === null ? '—' : `${splitCycleDays} day${splitCycleDays === 1 ? '' : 's'}`;
         $('splitPersonDays').textContent = split.totalPersonDays.toLocaleString('en-AE', {maximumFractionDigits: 2});
-        $('splitDailyCost').textContent = split.totalPersonDays ? `AED ${money(split.dailyCost)}` : 'AED —';
+        $('splitDailyCost').textContent = splitBill !== null && split.totalPersonDays ? `AED ${money(split.dailyCost)}` : 'AED —';
         $('splitAllocatedTotal').textContent = splitBill === null ? 'AED —' : `AED ${money(split.allocatedTotal)}`;
         $('splitEmpty').hidden = people.some(person => person.name.trim());
       }
@@ -273,7 +273,38 @@
         renderContributions();
       }
       let dateEdited = false;
+      const requiredAmounts = {
+        electricity: 'electricity usage in kWh',
+        water: 'water usage in m³',
+        rent: 'annual Ejari rent in AED',
+      };
+      const editedAmounts = new Set();
+      function validateAmounts() {
+        let allValid = true;
+        for (const [id, label] of Object.entries(requiredAmounts)) {
+          const field = $(id);
+          const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
+          const showError = editedAmounts.has(id) && !valid;
+          const error = $(id + 'Error');
+          error.textContent = showError ? `Enter ${label} as a number of zero or more.` : '';
+          error.classList.toggle('show', showError);
+          field.setAttribute('aria-invalid', String(showError));
+          if (!valid) allValid = false;
+        }
+        return allValid;
+      }
+      function clearBill(message, totalDays) {
+        for (const id of ['averageE','averageW','grandTotal','mtdTotal','projectedE','projectedW']) {
+          $(id).textContent = '—';
+        }
+        document.querySelectorAll('.bill-groups b').forEach(output => { output.textContent = '—'; });
+        $('averageCaption').textContent = message;
+        $('mtdNote').textContent = message;
+        $('projectionNote').textContent = message;
+        updateContributionCalculator(null, totalDays);
+      }
       function calculate(now = new Date()) {
+        const amountsValid = validateAmounts();
         const today = new Date(0);
         today.setUTCFullYear(now.getFullYear(), now.getMonth(), now.getDate());
         const start=parseDate($('startDate').value), end=parseDate($('endDate').value);
@@ -287,16 +318,11 @@
         $('endDate').setAttribute('aria-invalid', String(dateEdited && Boolean(start) && (!end || end < start)));
         $('todayLabel').textContent = `Today: ${shortDate(today)}`;
         if (error) {
-          for (const id of ['dayCount','cycleLabel','averageE','averageW','grandTotal','mtdTotal','projectedE','projectedW']) {
-            $(id).textContent = '—';
-          }
-          document.querySelectorAll('.bill-groups b').forEach(output => { output.textContent = '—'; });
+          $('dayCount').textContent = '—';
+          $('cycleLabel').textContent = '—';
           $('cycleStatus').textContent = 'Dates required';
           $('progressBar').style.width = '0%';
-          $('averageCaption').textContent = 'Enter the billing dates';
-          $('mtdNote').textContent = 'Enter the billing dates to estimate charges.';
-          $('projectionNote').textContent = 'Enter the billing dates to calculate the full-cycle bill.';
-          updateContributionCalculator(null, null);
+          clearBill('Enter the billing dates to estimate charges.', null);
           return;
         }
         const totalDays=inclusiveDays(start,end);
@@ -307,6 +333,10 @@
         $('cycleStatus').textContent=before?'Upcoming':after?'Complete':'In progress';
         $('progressBar').style.width=`${progress}%`;
         $('cycleLabel').textContent=`${shortDate(start)} – ${shortDate(end)}`;
+        if (!amountsValid) {
+          clearBill('Enter electricity usage, water usage, and annual Ejari rent to see the estimate.', totalDays);
+          return;
+        }
         const factor=active&&elapsed>0?totalDays/elapsed:1;
         const averageDays=before?0:(after?totalDays:elapsed);
         $('averageE').textContent=averageDays?`${(n('electricity')/averageDays).toFixed(2)} kWh/day`:'—';
@@ -343,7 +373,15 @@
         $('projectionNote').textContent=active?`Forecasted from ${elapsed} inclusive day${elapsed===1?'':'s'} of usage.`:before?'Cycle has not started; showing entered usage without extrapolation.':'Cycle complete; showing entered full-cycle usage.';
         updateContributionCalculator(result.grandTotal, totalDays);
       }
-      ids.filter(id => id !== 'startDate' && id !== 'endDate').forEach(id => $(id).addEventListener('input', () => calculate()));
+      for (const id of ids.filter(id => id !== 'startDate' && id !== 'endDate')) {
+        if (Object.hasOwn(requiredAmounts, id)) {
+          const onAmountEdit = () => { editedAmounts.add(id); calculate(); };
+          $(id).addEventListener('input', onAmountEdit);
+          $(id).addEventListener('blur', onAmountEdit);
+        } else {
+          $(id).addEventListener('input', () => calculate());
+        }
+      }
       $('startDate').addEventListener('input', () => {
         dateEdited = true;
         const start = parseDate($('startDate').value);
@@ -358,6 +396,7 @@
       $('reset').addEventListener('click', () => {
         ids.forEach(id => { $(id).value = defaults[id]; });
         dateEdited = false;
+        editedAmounts.clear();
         calculate();
       });
       $('addPerson').addEventListener('click',addPersonRow);
